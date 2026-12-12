@@ -1,18 +1,19 @@
 
 import streamlit as st
-import numpy as np
-import matplotlib.pyplot as plt
+import streamlit.components.v1 as components
+import json
 
 st.set_page_config(
-    page_title="Python Function Generator",
+    page_title="Real-Time Function Generator",
     page_icon="〰️",
     layout="wide"
 )
 
-st.title("Python Function Generator")
-st.caption("Interactive Signal Generation and Visualization")
+st.title("Real-Time Function Generator")
+st.caption("Continuous Signal Generation & Oscilloscope Visualization")
 
-# Sidebar settings
+# ---------------- SIDEBAR ----------------
+
 st.sidebar.header("Signal Configuration")
 
 waveform = st.sidebar.selectbox(
@@ -20,28 +21,27 @@ waveform = st.sidebar.selectbox(
     ["Sine", "Square", "Triangle", "Sawtooth"]
 )
 
-frequency = st.sidebar.number_input(
+frequency = st.sidebar.slider(
     "Frequency (Hz)",
-    min_value=1.0,
-    max_value=100000.0,
-    value=1000.0,
-    step=100.0
+    min_value=1,
+    max_value=10000,
+    value=1000
 )
 
-amplitude = st.sidebar.number_input(
+amplitude = st.sidebar.slider(
     "Amplitude (V)",
     min_value=0.1,
     max_value=20.0,
     value=5.0,
-    step=0.5
+    step=0.1
 )
 
-offset = st.sidebar.number_input(
+offset = st.sidebar.slider(
     "DC Offset (V)",
-    min_value=-20.0,
-    max_value=20.0,
+    min_value=-10.0,
+    max_value=10.0,
     value=0.0,
-    step=0.5
+    step=0.1
 )
 
 phase = st.sidebar.slider(
@@ -51,89 +51,181 @@ phase = st.sidebar.slider(
     value=0
 )
 
-cycles = st.sidebar.slider(
-    "Number of Cycles",
-    min_value=1,
-    max_value=10,
-    value=3
-)
+# ---------------- PARAMETERS ----------------
 
-# Signal generation
-samples_per_cycle = 1000
-total_samples = cycles * samples_per_cycle
-
-t = np.linspace(
-    0,
-    cycles / frequency,
-    total_samples,
-    endpoint=False
-)
-
-theta = 2 * np.pi * frequency * t + np.deg2rad(phase)
-
-if waveform == "Sine":
-    signal = amplitude * np.sin(theta)
-
-elif waveform == "Square":
-    signal = amplitude * np.sign(np.sin(theta))
-
-elif waveform == "Triangle":
-    signal = amplitude * (2 / np.pi) * np.arcsin(np.sin(theta))
-
-elif waveform == "Sawtooth":
-    signal = amplitude * (2 * (theta / (2 * np.pi) -
-                               np.floor(theta / (2 * np.pi) + 0.5)))
-
-signal = signal + offset
-
-# Display parameters
 col1, col2, col3 = st.columns(3)
 
-col1.metric("Frequency", f"{frequency:g} Hz")
-col2.metric("Amplitude", f"{amplitude:g} V")
-col3.metric("Peak-to-Peak", f"{2 * amplitude:g} V")
+col1.metric("Frequency", f"{frequency} Hz")
+col2.metric("Amplitude", f"{amplitude:.1f} V")
+col3.metric("Vpp", f"{2 * amplitude:.1f} V")
 
 st.divider()
 
-# Plot signal
-st.subheader("Generated Signal")
+st.subheader("Live Oscilloscope")
 
-fig, ax = plt.subplots(figsize=(12, 4))
+# ---------------- LIVE CANVAS ----------------
 
-ax.plot(t * 1000, signal, linewidth=1.5)
+html = """
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+body {
+    margin: 0;
+    background: #0b1220;
+    font-family: Arial, sans-serif;
+}
 
-ax.set_title(f"{waveform} Waveform")
-ax.set_xlabel("Time (ms)")
-ax.set_ylabel("Voltage (V)")
+canvas {
+    width: 100%;
+    height: 390px;
+    display: block;
+}
+</style>
+</head>
 
-ax.grid(True, alpha=0.3)
-ax.set_xlim(0, cycles / frequency * 1000)
+<body>
 
-st.pyplot(fig)
+<canvas id="scope"></canvas>
 
-plt.close(fig)
+<script>
+const canvas = document.getElementById("scope");
+const ctx = canvas.getContext("2d");
 
-# Signal information
-st.subheader("Signal Information")
+const waveform = __WAVE__;
+const frequency = __FREQ__;
+const amplitude = __AMP__;
+const offset = __OFFSET__;
+const phase = __PHASE__ * Math.PI / 180;
 
-st.write(f"**Waveform:** {waveform}")
-st.write(f"**Sampling Rate:** {samples_per_cycle * frequency:g} Hz")
-st.write(f"**Total Samples:** {total_samples}")
-st.write(f"**Maximum Voltage:** {np.max(signal):.3f} V")
-st.write(f"**Minimum Voltage:** {np.min(signal):.3f} V")
+function resizeCanvas() {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
 
-# Download generated signal
-data = np.column_stack((t, signal))
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
 
-csv_data = "Time(s),Voltage(V)\n"
-csv_data += "\n".join(
-    f"{time:.9e},{voltage:.6f}"
-    for time, voltage in data
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+window.addEventListener("resize", resizeCanvas);
+resizeCanvas();
+
+function signal(t) {
+    const theta = 2 * Math.PI * frequency * t + phase;
+
+    switch (waveform) {
+        case "Sine":
+            return amplitude * Math.sin(theta);
+
+        case "Square":
+            return amplitude * Math.sin(theta) >= 0
+                ? amplitude : -amplitude;
+
+        case "Triangle":
+            return amplitude * (2 / Math.PI) *
+                Math.asin(Math.sin(theta));
+
+        case "Sawtooth":
+            return amplitude * 2 *
+                ((theta / (2 * Math.PI) + 0.5) -
+                Math.floor(theta / (2 * Math.PI) + 0.5));
+    }
+}
+
+function draw() {
+    const W = canvas.clientWidth;
+    const H = canvas.clientHeight;
+
+    ctx.clearRect(0, 0, W, H);
+
+    // Grid
+    ctx.strokeStyle = "#263449";
+    ctx.lineWidth = 1;
+
+    for (let x = 0; x <= W; x += W / 10) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, H);
+        ctx.stroke();
+    }
+
+    for (let y = 0; y <= H; y += H / 8) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(W, y);
+        ctx.stroke();
+    }
+
+    // Signal display
+    const centerY = H / 2;
+    const scale = H / 48;
+
+    const timeWindow = 3 / frequency;
+    const now = performance.now() / 1000;
+
+    ctx.beginPath();
+    ctx.strokeStyle = "#22d3ee";
+    ctx.lineWidth = 2.5;
+
+    for (let x = 0; x < W; x++) {
+
+        const t = now - timeWindow +
+                  (x / W) * timeWindow;
+
+        const voltage = signal(t) + offset;
+
+        const y = centerY - voltage * scale;
+
+        if (x === 0) {
+            ctx.moveTo(x, y);
+        } else {
+            ctx.lineTo(x, y);
+        }
+    }
+
+    ctx.stroke();
+
+    // Center axis
+    ctx.strokeStyle = "#64748b";
+    ctx.lineWidth = 1;
+
+    ctx.beginPath();
+    ctx.moveTo(0, centerY);
+    ctx.lineTo(W, centerY);
+    ctx.stroke();
+
+    // Information
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "13px Arial";
+
+    ctx.fillText(
+        waveform + " | " + frequency + " Hz",
+        12, 22
+    );
+
+    requestAnimationFrame(draw);
+}
+
+requestAnimationFrame(draw);
+</script>
+
+</body>
+</html>
+"""
+
+html = (
+    html
+    .replace("__WAVE__", json.dumps(waveform))
+    .replace("__FREQ__", str(frequency))
+    .replace("__AMP__", str(amplitude))
+    .replace("__OFFSET__", str(offset))
+    .replace("__PHASE__", str(phase))
 )
 
-st.download_button(
-    label="Download Signal (CSV)",
-    data=csv_data,
-    file_name="generated_signal.csv",
-    mime="text/csv"
+components.html(html, height=410, scrolling=False)
+
+st.caption(
+    "Continuous browser-side signal visualization. "
+    "This is a software simulation, not a physical voltage output."
 )
